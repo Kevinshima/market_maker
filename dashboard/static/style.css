@@ -38,6 +38,18 @@ header h1 { font-size: 16px; color: var(--blue); }
 #connection-status { font-size: 11px; color: var(--muted); }
 #connection-status.live { color: var(--green); }
 
+.wallet-hdr {
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 14px;
+  text-align: right;
+  min-width: 130px;
+}
+.wh-label { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; }
+.wh-value { font-size: 18px; font-weight: 700; color: var(--green); }
+.wh-value.neg { color: var(--red); }
+
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
@@ -194,6 +206,9 @@ tbody tr:hover { background: var(--bg3); }
   text-transform: uppercase;
 }
 .badge-green { background: rgba(63,185,80,.15); color: var(--green); }
+.dir-up      { color: var(--green); font-size: 16px; line-height: 1; vertical-align: middle; }
+.dir-down    { color: var(--red);   font-size: 16px; line-height: 1; vertical-align: middle; }
+.dir-neutral { color: var(--muted); font-size: 12px; }
 .badge-red { background: rgba(248,81,73,.15); color: var(--red); }
 .badge-yellow { background: rgba(210,153,34,.15); color: var(--yellow); }
 .badge-blue { background: rgba(88,166,255,.15); color: var(--blue); }
@@ -260,6 +275,7 @@ tbody tr:hover { background: var(--bg3); }
   transition: background .15s;
 }
 .resume-btn:hover { background: rgba(63,185,80,.3); }
+
 
 #log-box {
   background: var(--bg2);
@@ -339,6 +355,161 @@ body.profile-sentiment #sentiment-section {
   padding-top: 8px;
 }
 
+/* ── Live Config Panel ───────────────────────────────────────────────────── */
+.liveconfig-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 8px 0 4px;
+}
+
+.liveconfig-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.liveconfig-btn-wrap {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.lc-label {
+  font-size: 10px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.lc-input {
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 16px;
+  font-weight: 700;
+  padding: 8px 12px;
+  width: 160px;
+  outline: none;
+  transition: border-color .15s;
+}
+.lc-input:focus { border-color: var(--blue); }
+.lc-input::-webkit-inner-spin-button { opacity: 0.4; }
+
+.lc-apply-btn {
+  background: rgba(88,166,255,.15);
+  border: 1px solid var(--blue);
+  color: var(--blue);
+  padding: 7px 20px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 600;
+  transition: background .15s;
+  white-space: nowrap;
+}
+.lc-apply-btn:hover { background: rgba(88,166,255,.28); }
+.lc-apply-btn:active { background: rgba(88,166,255,.40); }
+
+.lc-status {
+  font-size: 11px;
+  transition: color .3s;
+}
+.lc-status.ok  { color: var(--green); }
+.lc-status.err { color: var(--red);   }
+
+/* ── Intraday Analysis ───────────────────────────────────────────────────── */
+.intraday-sublabel {
+  font-size: 10px;
+  color: var(--muted);
+  padding: 0 24px 8px;
+}
+
+.hour-heatmap {
+  display: grid;
+  grid-template-columns: repeat(24, 1fr);
+  gap: 3px;
+  padding: 0 24px 20px;
+}
+
+.hour-cell {
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 5px 2px;
+  text-align: center;
+  min-height: 66px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: default;
+  transition: filter 0.15s;
+}
+.hour-cell:hover { filter: brightness(1.25); }
+.hour-cell .hc-hour { font-size: 9px; color: var(--muted); }
+.hour-cell .hc-wr   { font-size: 11px; font-weight: 700; }
+.hour-cell .hc-avg  { font-size: 9px; color: var(--muted); }
+
+.intraday-row {
+  display: grid;
+  grid-template-columns: 1fr 260px;
+  gap: 12px;
+  padding: 0 24px 8px;
+}
+
+.intraday-chart-card {
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 14px 16px;
+}
+
+.intraday-chart-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.rwr-tabs { display: flex; gap: 4px; }
+.rwr-tab {
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 10px;
+  font-family: var(--font);
+  cursor: pointer;
+}
+.rwr-tab.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+.rwr-tab:hover:not(.active) { border-color: var(--muted); }
+
+.intraday-chart-box { height: 150px; position: relative; }
+
+.intraday-donut-wrap {
+  position: relative;
+  height: 160px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.intraday-donut-wrap canvas { max-height: 160px; }
+
+.donut-center {
+  position: absolute;
+  text-align: center;
+  pointer-events: none;
+}
+.donut-center .dc-count { font-size: 20px; font-weight: 700; color: var(--text); line-height: 1; }
+.donut-center .dc-label { font-size: 9px; color: var(--muted); margin-top: 2px; }
+
 @media (max-width: 900px) {
   .sentiment-grid {
     grid-template-columns: 1fr;
@@ -346,5 +517,13 @@ body.profile-sentiment #sentiment-section {
 
   .grid {
     grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  }
+
+  .intraday-row {
+    grid-template-columns: 1fr;
+  }
+
+  .hour-heatmap {
+    grid-template-columns: repeat(12, 1fr);
   }
 }

@@ -39,6 +39,8 @@ class PolymarketFeed:
         self._last_trade_ts: dict[str, float] = {}  # token_id → timestamp of last executed trade
         self._all_ids: set[str] = set()          # all tokens we ever want subscribed
         self._running = False
+        self._books: dict[str, dict] = {}        # token_id → {bids: {price: size}, asks: {price: size}}
+        self._price_queue: Optional[asyncio.Queue] = None
 
     # ── Public API ────────────────────────────────────────────────────────────
 
@@ -73,6 +75,12 @@ class PolymarketFeed:
         if ts is None:
             return None
         return time.time() - ts
+
+    def get_price_queue(self) -> asyncio.Queue:
+        """Return the asyncio.Queue that receives a token_id on every price update."""
+        if self._price_queue is None:
+            self._price_queue = asyncio.Queue(maxsize=200)
+        return self._price_queue
 
     def get_mid(self, token_id: str) -> Optional[float]:
         """Return (best_bid + best_ask) / 2 or None if unavailable."""
@@ -167,8 +175,6 @@ class PolymarketFeed:
         event_type = event.get("event_type", "")
 
         # Track last executed trade timestamp — used for oracle freshness scoring.
-        # A quiet Polymarket token (no trades in 30+s) while Binance is moving
-        # signals an unexploited oracle lag window.
         if event_type == "last_trade_price":
             price_str = event.get("price") or event.get("last_trade_price")
             if price_str:
@@ -180,12 +186,13 @@ class PolymarketFeed:
                     )
                 except (ValueError, TypeError):
                     pass
-            return  # not an orderbook update — exit early
+            return
+
         best_ask: Optional[float] = None
         best_bid: Optional[float] = None
 
-        # Some API versions include direct best_bid / best_ask fields
-        for key, target in (("best_ask", "best_ask"), ("best_bid", "best_bid")):
+        # Some API versions include direct best_bid / best_ask top-level fields
+        for key in ("best_ask", "best_bid"):
             if key in event:
                 try:
                     val = float(event[key])
@@ -196,24 +203,49 @@ class PolymarketFeed:
                 except (ValueError, TypeError):
                     pass
 
-        # book event: full snapshot — derive best levels from sorted arrays
-        if event_type == "book" or (best_ask is None and best_bid is None):
-            bids = event.get("bids") or []
-            asks = event.get("asks") or []
-            try:
-                valid_asks = [float(a["price"]) for a in asks
-                              if float(a.get("size", "0")) > 0]
-                if valid_asks:
-                    best_ask = min(valid_asks)
-            except (ValueError, KeyError, TypeError):
-                pass
-            try:
-                valid_bids = [float(b["price"]) for b in bids
-                              if float(b.get("size", "0")) > 0]
-                if valid_bids:
-                    best_bid = max(valid_bids)
-            except (ValueError, KeyError, TypeError):
-                pass
+        if event_type == "book":
+            # Full snapshot — rebuild local book from bids/asks arrays
+            book: dict = {"bids": {}, "asks": {}}
+            for b in (event.get("bids") or []):
+                try:
+                    p, s = str(b["price"]), float(b.get("size", 0))
+                    if s > 0:
+                        book["bids"][p] = s
+                except (ValueError, KeyError, TypeError):
+                    pass
+            for a in (event.get("asks") or []):
+                try:
+                    p, s = str(a["price"]), float(a.get("size", 0))
+                    if s > 0:
+                        book["asks"][p] = s
+                except (ValueError, KeyError, TypeError):
+                    pass
+            self._books[asset_id] = book
+            if book["asks"]:
+                best_ask = min(float(p) for p in book["asks"])
+            if book["bids"]:
+                best_bid = max(float(p) for p in book["bids"])
+
+        elif event_type == "price_change":
+            # Incremental update — apply each change to the local book then
+            # recompute best bid/ask. Without this the feed freezes at the
+            # initial snapshot and goes stale after _STALE_SECS seconds.
+            book = self._books.setdefault(asset_id, {"bids": {}, "asks": {}})
+            for change in (event.get("changes") or []):
+                try:
+                    p = str(change["price"])
+                    s = float(change.get("size", 0))
+                    side_key = "bids" if str(change.get("side", "")).upper() == "BUY" else "asks"
+                    if s > 0:
+                        book[side_key][p] = s
+                    else:
+                        book[side_key].pop(p, None)
+                except (ValueError, KeyError, TypeError):
+                    pass
+            if book["asks"]:
+                best_ask = min(float(p) for p in book["asks"])
+            if book["bids"]:
+                best_bid = max(float(p) for p in book["bids"])
 
         if best_ask is not None or best_bid is not None:
             self._token_data[asset_id] = {
@@ -221,6 +253,11 @@ class PolymarketFeed:
                 "best_bid": best_bid,
                 "ts": time.time(),
             }
+            if self._price_queue is not None:
+                try:
+                    self._price_queue.put_nowait(asset_id)
+                except asyncio.QueueFull:
+                    pass
             logger.debug(
                 f"PolymarketFeed {asset_id[:16]}… "
                 f"bid={f'{best_bid:.4f}' if best_bid else 'n/a'} "

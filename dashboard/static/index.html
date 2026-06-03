@@ -23,6 +23,10 @@
 <!-- Metrics row -->
 <div class="grid">
   <div class="card">
+    <div class="label">Wallet Balance</div>
+    <div class="value pos" id="wallet-balance">— USDC</div>
+  </div>
+  <div class="card">
     <div class="label">Daily PnL</div>
     <div class="value neutral" id="daily-pnl">—</div>
   </div>
@@ -60,18 +64,32 @@
   </div>
 </div>
 
+<!-- Asset status row -->
+<div class="section" id="asset-status-section">
+  <h2>Asset Status</h2>
+  <div class="grid">
+    <div class="card"><div class="label">SOL</div><div class="value neutral" id="asset-sol">—</div></div>
+    <div class="card"><div class="label">XRP</div><div class="value neutral" id="asset-xrp">—</div></div>
+    <div class="card"><div class="label">BTC</div><div class="value neutral" id="asset-btc">—</div></div>
+    <div class="card"><div class="label">ETH</div><div class="value neutral" id="asset-eth">—</div></div>
+  </div>
+</div>
+
 <!-- Filter stats row -->
 <div class="section" id="filter-section">
   <h2>Filter Activity (last 24h)</h2>
   <div class="grid" id="filter-grid">
     <div class="card"><div class="label">Total Rejected</div><div class="value neutral" id="flt-total">—</div></div>
-    <div class="card"><div class="label">CA Not Aligned</div><div class="value neutral" id="flt-ca">—</div></div>
-    <div class="card"><div class="label">FT Danger Zone</div><div class="value neutral" id="flt-danger">—</div></div>
+    <div class="card"><div class="label">Price Window</div><div class="value neutral" id="flt-price-window">—</div></div>
+    <div class="card"><div class="label">No Signal</div><div class="value neutral" id="flt-no-signal">—</div></div>
+    <div class="card"><div class="label">Weak Momentum</div><div class="value neutral" id="flt-momentum">—</div></div>
     <div class="card"><div class="label">Circuit Breaker</div><div class="value neutral" id="flt-circuit">—</div></div>
-    <div class="card"><div class="label">Delta Not Aligned</div><div class="value neutral" id="flt-delta">—</div></div>
-    <div class="card"><div class="label">Weak OB</div><div class="value neutral" id="flt-ob">—</div></div>
-    <div class="card"><div class="label">Stale Overnight</div><div class="value neutral" id="flt-overnight">—</div></div>
-    <div class="card"><div class="label">Cooldown Active</div><div class="value neutral" id="flt-stale">—</div></div>
+    <div class="card"><div class="label">Consec Loss Gate</div><div class="value neutral" id="flt-consec">—</div></div>
+    <div class="card"><div class="label">CA Not Aligned</div><div class="value neutral" id="flt-ca">—</div></div>
+    <div class="card"><div class="label">Regime Gate</div><div class="value neutral" id="flt-regime">—</div></div>
+    <div class="card"><div class="label">Capacity Full</div><div class="value neutral" id="flt-capacity">—</div></div>
+    <div class="card"><div class="label">Trend Blocked</div><div class="value neutral" id="flt-trend">—</div></div>
+    <div class="card"><div class="label">OBI Cap Fired</div><div class="value neutral" id="flt-obi-capped">—</div></div>
   </div>
 </div>
 
@@ -85,6 +103,29 @@
     <div class="card"><div class="label">Train WR</div><div class="value neutral" id="ml-wr">—</div></div>
     <div class="card"><div class="label">Gate</div><div class="value neutral" id="ml-gate">—</div></div>
     <div class="card"><div class="label">Last Trained</div><div class="value neutral" id="ml-trained-at">—</div></div>
+  </div>
+</div>
+
+<!-- Live config panel -->
+<div class="section" id="liveconfig-section">
+  <h2>Live Config (no restart needed)</h2>
+  <div class="liveconfig-row">
+    <div class="liveconfig-field">
+      <label class="lc-label">Base Size ($)</label>
+      <input class="lc-input" type="number" id="lc-base-size" min="1" max="500" step="1" placeholder="—" />
+    </div>
+    <div class="liveconfig-field">
+      <label class="lc-label">Max Size ($)</label>
+      <input class="lc-input" type="number" id="lc-max-size" min="1" max="1000" step="1" placeholder="—" />
+    </div>
+    <div class="liveconfig-field">
+      <label class="lc-label">Daily Loss Cap ($)</label>
+      <input class="lc-input" type="number" id="lc-daily-cap" min="1" max="10000" step="1" placeholder="—" />
+    </div>
+    <div class="liveconfig-field liveconfig-btn-wrap">
+      <button class="lc-apply-btn" id="lc-apply-btn">Apply Live</button>
+      <span class="lc-status" id="lc-status"></span>
+    </div>
   </div>
 </div>
 
@@ -125,6 +166,34 @@
       <div class="mini-chart-box"><canvas id="entrypath-chart"></canvas></div>
     </div>
   </div>
+
+  <!-- Intraday Analysis (inside Analytics section) -->
+  <div class="intraday-sublabel" style="padding-top:20px;border-top:1px solid var(--border);margin-top:8px">Hour-of-Day Performance (UTC · all-time)</div>
+  <div class="hour-heatmap" id="hour-heatmap"></div>
+
+  <div class="intraday-row">
+    <div class="intraday-chart-card">
+      <div class="intraday-chart-header">
+        <span class="mini-chart-label">Rolling Win Rate</span>
+        <div class="rwr-tabs">
+          <button class="rwr-tab active" data-window="20">20</button>
+          <button class="rwr-tab" data-window="50">50</button>
+          <button class="rwr-tab" data-window="100">100</button>
+        </div>
+      </div>
+      <div class="intraday-chart-box"><canvas id="rolling-wr-chart"></canvas></div>
+    </div>
+    <div class="intraday-chart-card">
+      <div class="mini-chart-label">Exit Reasons — Today</div>
+      <div class="intraday-donut-wrap">
+        <canvas id="exit-donut-chart"></canvas>
+        <div class="donut-center" id="donut-center">
+          <div class="dc-count" id="donut-count">—</div>
+          <div class="dc-label">trades</div>
+        </div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- Open positions -->
@@ -135,8 +204,8 @@
       <tr>
         <th>Strategy</th>
         <th>Market</th>
-        <th>Side</th>
-        <th>Size</th>
+        <th>Side / Dir</th>
+        <th>Shares</th>
         <th>Entry</th>
         <th>Current</th>
         <th>Unrealized PnL</th>
@@ -156,9 +225,9 @@
       <tr>
         <th>Time</th>
         <th>Strategy</th>
-        <th>Market</th>
-        <th>Side</th>
-        <th>Price</th>
+        <th>Market / Exit</th>
+        <th>Side / Dir</th>
+        <th>Fill Price</th>
         <th>Status</th>
         <th>PnL</th>
       </tr>

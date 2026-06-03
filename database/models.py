@@ -43,6 +43,8 @@ class Trade(Base):
     ob_at_queue_time = Column(Float, default=None)         # OB imbalance when 15m was queued
     cross_asset_agree = Column(Integer, default=None)      # 1 if other asset momentum aligns with signal direction
     asset_range_15m = Column(Float, default=None)          # normalized price range over last 15m (max-min)/avg
+    direction = Column(String, default=None)               # UP / DOWN — trade signal direction
+    usdc_cost = Column(Float, default=None)                # actual USDC paid at entry (makerFillAmount when available)
 
 
 class PnLSnapshot(Base):

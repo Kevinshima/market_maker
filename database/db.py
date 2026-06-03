@@ -84,6 +84,8 @@ with engine.connect() as _conn:
         ("ob_at_queue_time", "REAL"),
         ("cross_asset_agree", "INTEGER"),
         ("asset_range_15m", "REAL"),
+        ("direction", "TEXT"),
+        ("usdc_cost", "REAL"),
     ]:
         try:
             _conn.execute(_text(f"ALTER TABLE trades ADD COLUMN {_col} {_type}"))
@@ -128,6 +130,8 @@ def insert_trade(
     ob_at_queue_time: Optional[float] = None,
     cross_asset_agree: Optional[int] = None,
     asset_range_15m: Optional[float] = None,
+    direction: Optional[str] = None,
+    usdc_cost: Optional[float] = None,
 ) -> None:
     with get_session() as s:
         trade = Trade(
@@ -161,6 +165,8 @@ def insert_trade(
             ob_at_queue_time=ob_at_queue_time,
             cross_asset_agree=cross_asset_agree,
             asset_range_15m=asset_range_15m,
+            direction=direction,
+            usdc_cost=usdc_cost,
         )
         s.merge(trade)
         s.commit()
@@ -212,16 +218,12 @@ def close_trade_by_market_id(
     """
     from utils.logger import logger as _logger
     with get_session() as s:
-        # Guard: if already closed by another code path (e.g. heartbeat resolver), skip
-        already_closed = (
-            s.query(Trade)
-            .filter(Trade.market_id == market_id, Trade.status == "closed")
-            .first()
-        )
-        if already_closed:
-            _logger.warning(f"PnL double-write prevented for {market_id[:20]}")
-            return
-
+        # Find the most recent open/filled trade for this market_id.
+        # We intentionally do NOT block on "any closed trade exists" — the bot can
+        # re-enter the same market multiple times when the cooldown is removed.
+        # Double-write protection still works: if no open trade exists AND a closed
+        # one does, the second code path (e.g. heartbeat + portfolio resolver both
+        # firing) gets skipped here instead of inserting a duplicate synthetic row.
         trade = (
             s.query(Trade)
             .filter(
@@ -237,24 +239,36 @@ def close_trade_by_market_id(
             trade.status = "closed"
             trade.exit_reason = exit_reason
             s.commit()
-        else:
-            trade_id = f"synthetic_{market_id[:20]}_{int(time.time())}"
-            s.add(Trade(
-                id=trade_id,
-                strategy=strategy,
-                market_id=market_id,
-                question=question,
-                side=side,
-                size=size,
-                price=entry_price,
-                fill_price=exit_price,
-                pnl=pnl,
-                status="closed",
-                exit_reason=exit_reason,
-                dry_run=dry_run,
-                timestamp=int(time.time()),
-            ))
-            s.commit()
+            return
+
+        # No open trade found — guard against a second code path closing the same trade
+        already_closed = (
+            s.query(Trade)
+            .filter(Trade.market_id == market_id, Trade.status == "closed")
+            .order_by(desc(Trade.timestamp))
+            .first()
+        )
+        if already_closed:
+            _logger.warning(f"PnL double-write prevented for {market_id[:20]}")
+            return
+
+        trade_id = f"synthetic_{market_id[:20]}_{int(time.time())}"
+        s.add(Trade(
+            id=trade_id,
+            strategy=strategy,
+            market_id=market_id,
+            question=question,
+            side=side,
+            size=size,
+            price=entry_price,
+            fill_price=exit_price,
+            pnl=pnl,
+            status="closed",
+            exit_reason=exit_reason,
+            dry_run=dry_run,
+            timestamp=int(time.time()),
+        ))
+        s.commit()
 
 
 def get_recent_trades(limit: int = 100) -> list[dict]:
@@ -269,12 +283,13 @@ def get_recent_trades(limit: int = 100) -> list[dict]:
 
 
 def get_daily_pnl() -> float:
-    now = datetime.now()
-    local_midnight = datetime(now.year, now.month, now.day).timestamp()
+    now = datetime.utcnow()
+    utc_midnight = datetime(now.year, now.month, now.day).timestamp()
     with get_session() as s:
         result = s.query(func.sum(Trade.pnl)).filter(
-            Trade.timestamp >= local_midnight,
+            Trade.timestamp >= utc_midnight,
             Trade.status.in_(["filled", "closed"]),
+            Trade.dry_run.is_(False),
         ).scalar()
         return result or 0.0
 
@@ -282,19 +297,21 @@ def get_daily_pnl() -> float:
 def get_cumulative_pnl() -> float:
     with get_session() as s:
         result = s.query(func.sum(Trade.pnl)).filter(
-            Trade.status.in_(["filled", "closed"])
+            Trade.status.in_(["filled", "closed"]),
+            Trade.dry_run.is_(False),
         ).scalar()
         return result or 0.0
 
 
 def get_strategy_daily_pnl(strategy: str) -> float:
-    now = datetime.now()
-    local_midnight = datetime(now.year, now.month, now.day).timestamp()
+    now = datetime.utcnow()
+    utc_midnight = datetime(now.year, now.month, now.day).timestamp()
     with get_session() as s:
         result = s.query(func.sum(Trade.pnl)).filter(
             Trade.strategy == strategy,
-            Trade.timestamp >= local_midnight,
+            Trade.timestamp >= utc_midnight,
             Trade.status.in_(["filled", "closed"]),
+            Trade.dry_run.is_(False),
         ).scalar()
         return result or 0.0
 
@@ -304,6 +321,7 @@ def get_strategy_cumulative_pnl(strategy: str) -> float:
         result = s.query(func.sum(Trade.pnl)).filter(
             Trade.strategy == strategy,
             Trade.status.in_(["filled", "closed"]),
+            Trade.dry_run.is_(False),
         ).scalar()
         return result or 0.0
 
@@ -340,6 +358,8 @@ def _trade_to_dict(t: Trade) -> dict:
         "ob_at_queue_time": t.ob_at_queue_time,
         "cross_asset_agree": t.cross_asset_agree,
         "asset_range_15m": t.asset_range_15m,
+        "direction": t.direction,
+        "usdc_cost": t.usdc_cost,
     }
 
 
@@ -358,11 +378,14 @@ def insert_pnl_snapshot(daily_pnl: float, cumulative_pnl: float, open_value: flo
 
 
 def get_all_closed_trades_asc() -> list[dict]:
-    """Return all closed/filled trades sorted oldest-first, for analytics charts."""
+    """Return all live closed/filled trades sorted oldest-first, for analytics charts."""
     with get_session() as s:
         rows = (
             s.query(Trade)
-            .filter(Trade.status.in_(["filled", "closed"]))
+            .filter(
+                Trade.status.in_(["filled", "closed"]),
+                Trade.dry_run.is_(False),
+            )
             .order_by(Trade.timestamp.asc())
             .all()
         )

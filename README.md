@@ -117,7 +117,7 @@ journalctl -u polymarket-bot -f
 
 ## Dashboard
 
-Open [http://localhost:8080](http://localhost:8080) after starting the bot.
+Open [http://localhost:8084](http://localhost:8084) after starting the bot.
 
 Features:
 - Live PnL chart (updates every 2s via WebSocket)
@@ -185,6 +185,6 @@ Fetches 30 days of resolved market data and simulates market-making PnL.
 ## Security Notes
 
 - Never commit `.env` or private keys
-- Run on a VPS with firewall — expose port 8080 only to your IP
-- Consider SSH tunnel: `ssh -L 8080:localhost:8080 user@vps`
+- Run on a VPS with firewall — expose port 8084 only to your IP
+- Consider SSH tunnel: `ssh -L 8084:localhost:8084 user@vps`
 - The bot signs orders with your private key — keep it secure

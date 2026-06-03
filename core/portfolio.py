@@ -5,12 +5,17 @@ import time
 from dataclasses import dataclass, field
 from typing import Optional
 
-from py_clob_client.exceptions import PolyApiException
+from py_clob_client_v2.exceptions import PolyApiException
 
 from config import settings
 from core.client import get_client
 from database import db
 from utils.logger import logger
+
+
+def _get_risk():
+    from core.risk_manager import get_risk_manager
+    return get_risk_manager()
 
 
 @dataclass
@@ -25,6 +30,7 @@ class Position:
     current_price: float = 0.0
     opened_at: int = field(default_factory=lambda: int(time.time()))
     metadata_json: str = ""
+    usdc_cost: float = 0.0  # actual USDC paid at entry — used for cost-based PnL
 
     @property
     def unrealized_pnl(self) -> float:
@@ -57,6 +63,7 @@ class Portfolio:
         entry_price: float,
         metadata_json: str = "",
         opened_at: Optional[int] = None,
+        usdc_cost: float = 0.0,
     ) -> None:
         pos = Position(
             market_id=market_id,
@@ -69,6 +76,7 @@ class Portfolio:
             current_price=entry_price,
             metadata_json=metadata_json or "",
             opened_at=opened_at if opened_at is not None else int(time.time()),
+            usdc_cost=usdc_cost,
         )
         self._positions[market_id] = pos
         db.upsert_position(
@@ -84,12 +92,16 @@ class Portfolio:
         )
         logger.info(f"Position opened: {market_id[:20]}… {side} {size:.2f}@{entry_price:.3f}")
 
-    def close_position(self, market_id: str, exit_price: float) -> Optional[float]:
+    def close_position(self, market_id: str, exit_price: float, exit_reason: str = "") -> Optional[float]:
         pos = self._positions.pop(market_id, None)
         if pos is None:
             return None
         pos.current_price = exit_price
-        pnl = pos.unrealized_pnl
+        # Cost-based PnL: usdc_received - usdc_paid (exact when usdc_cost is available)
+        if pos.usdc_cost > 0:
+            pnl = exit_price * pos.size - pos.usdc_cost
+        else:
+            pnl = pos.unrealized_pnl
         db.remove_position(market_id)
         db.close_trade_by_market_id(
             market_id=market_id,
@@ -100,8 +112,10 @@ class Portfolio:
             entry_price=pos.entry_price,
             exit_price=exit_price,
             pnl=pnl,
+            exit_reason=exit_reason,
             dry_run=settings.DRY_RUN,
         )
+        _get_risk().record_position_closed(market_id)
         logger.info(
             f"Position closed: {market_id[:20]}… PnL={pnl:.4f} USDC"
         )

@@ -9,9 +9,12 @@ let equityChart = null;
 let dailyChart = null;
 let assetChart = null;
 let entrypathChart = null;
+let rollingWrChart = null;
+let exitDonutChart = null;
 let analyticsData = null;  // full dataset cached from /api/analytics
 let activeRange = "all";
 let equityCurvePoints = [];  // current filtered curve, for tooltip access
+let activeWrWindow = 50;    // rolling WR window size
 
 const CHART_GRID   = "rgba(48,54,61,0.8)";
 const CHART_TICK   = { color: "#8b949e", font: { size: 9 } };
@@ -194,6 +197,101 @@ function initAnalyticsCharts() {
     },
   });
 
+  // ── Rolling Win Rate chart ────────────────────────────────────────────────
+  rollingWrChart = new Chart($("rolling-wr-chart").getContext("2d"), {
+    type: "line",
+    data: { labels: [], datasets: [
+      {
+        label: "Rolling WR",
+        data: [],
+        borderColor: "#58a6ff",
+        backgroundColor: "rgba(88,166,255,0.08)",
+        borderWidth: 1.5,
+        pointRadius: 0,
+        tension: 0.3,
+        fill: true,
+      },
+      {
+        label: "Baseline",
+        data: [],
+        borderColor: "rgba(210,153,34,0.6)",
+        borderWidth: 1,
+        borderDash: [4, 4],
+        pointRadius: 0,
+        fill: false,
+      },
+    ]},
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: "rgba(22,27,34,0.96)",
+          borderColor: "#30363d", borderWidth: 1,
+          titleColor: "#8b949e", bodyColor: "#c9d1d9",
+          callbacks: {
+            title: items => `Trade #${items[0].label}`,
+            label: item => item.datasetIndex === 0
+              ? `Rolling WR: ${(item.raw * 100).toFixed(1)}%`
+              : `Baseline: ${(item.raw * 100).toFixed(1)}%`,
+          },
+        },
+      },
+      scales: {
+        x: { ticks: { ...CHART_TICK, maxTicksLimit: 6 }, grid: { display: false } },
+        y: {
+          min: 0, max: 1,
+          grid: { color: CHART_GRID },
+          ticks: { ...CHART_TICK, maxTicksLimit: 5, callback: v => (v * 100).toFixed(0) + "%" },
+        },
+      },
+    },
+  });
+
+  // ── Exit reason donut ─────────────────────────────────────────────────────
+  exitDonutChart = new Chart($("exit-donut-chart").getContext("2d"), {
+    type: "doughnut",
+    data: {
+      labels: ["Resolved", "Trail Stop", "Stop Loss", "Sig. Reversed", "Other"],
+      datasets: [{
+        data: [0, 0, 0, 0, 0],
+        backgroundColor: ["#3fb950", "#58a6ff", "#f85149", "#d2993e", "#8b949e"],
+        borderColor: "#161b22",
+        borderWidth: 2,
+        hoverOffset: 4,
+      }],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      cutout: "65%",
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: "rgba(22,27,34,0.96)",
+          borderColor: "#30363d", borderWidth: 1,
+          titleColor: "#8b949e", bodyColor: "#c9d1d9",
+          callbacks: {
+            label: item => {
+              const total = item.dataset.data.reduce((a, b) => a + b, 0);
+              const pct = total > 0 ? ((item.raw / total) * 100).toFixed(1) : "0.0";
+              return `${item.label}: ${item.raw} (${pct}%)`;
+            },
+          },
+        },
+      },
+    },
+  });
+
+  // ── Rolling WR window tab handlers ───────────────────────────────────────
+  document.querySelectorAll(".rwr-tab").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".rwr-tab").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      activeWrWindow = parseInt(btn.dataset.window);
+      if (analyticsData) updateRollingWR(analyticsData.equity_curve);
+    });
+  });
+
   // ── Time range tab handlers ───────────────────────────────────────────────
   document.querySelectorAll(".time-tab").forEach(btn => {
     btn.addEventListener("click", () => {
@@ -281,6 +379,90 @@ function _updateBreakdownChart(chart, rows, labelKey) {
   chart.update("none");
 }
 
+// ── Intraday helpers ──────────────────────────────────────────────────────────
+function updateHeatmap(buckets) {
+  const container = $("hour-heatmap");
+  if (!container) return;
+
+  const avgPnls = buckets.map(b => b.avg_pnl);
+  const maxPos  = Math.max(...avgPnls.filter(v => v > 0), 0.001);
+  const maxNeg  = Math.abs(Math.min(...avgPnls.filter(v => v < 0), -0.001));
+
+  container.innerHTML = buckets.map(b => {
+    const isPos  = b.avg_pnl > 0;
+    const isNeg  = b.avg_pnl < 0;
+    const alpha  = isPos
+      ? Math.min(0.85, (b.avg_pnl / maxPos) * 0.75 + 0.15)
+      : isNeg
+        ? Math.min(0.85, (Math.abs(b.avg_pnl) / maxNeg) * 0.75 + 0.15)
+        : 0;
+    const bg = isPos
+      ? `rgba(63,185,80,${alpha.toFixed(2)})`
+      : isNeg
+        ? `rgba(248,81,73,${alpha.toFixed(2)})`
+        : "var(--bg3)";
+    const wrText = b.count > 0 ? (b.win_rate * 100).toFixed(0) + "%" : "—";
+    const avgText = b.count > 0
+      ? (b.avg_pnl >= 0 ? "+" : "") + b.avg_pnl.toFixed(2)
+      : "";
+    const title = b.count > 0
+      ? `${b.hour}h UTC\n${b.count} trades · WR ${wrText}\nAvg ${avgText}`
+      : `${b.hour}h UTC\nNo data`;
+    return `<div class="hour-cell" style="background:${bg}" title="${title}">
+      <span class="hc-hour">${String(b.hour).padStart(2, "0")}h</span>
+      <span class="hc-wr">${wrText}</span>
+      <span class="hc-avg">${avgText}</span>
+    </div>`;
+  }).join("");
+}
+
+function updateRollingWR(curve) {
+  if (!rollingWrChart || !curve || !curve.length) return;
+  const w = activeWrWindow;
+  const display = curve.slice(-300);  // show last 300 trades max
+  const baseline = curve.filter(p => p.pnl > 0).length / curve.length;
+
+  const rollingData = display.map((_, i) => {
+    const start  = Math.max(0, i - w + 1);
+    const window = display.slice(start, i + 1);
+    return window.filter(p => p.pnl > 0).length / window.length;
+  });
+
+  const labels = display.map((_, i) => curve.length - display.length + i + 1);
+
+  rollingWrChart.data.labels = labels;
+  rollingWrChart.data.datasets[0].data = rollingData;
+  rollingWrChart.data.datasets[0].label = `Rolling ${w}`;
+  rollingWrChart.data.datasets[1].data = display.map(() => baseline);
+  rollingWrChart.update("none");
+}
+
+async function fetchIntraday() {
+  try {
+    const r = await fetch("/api/analytics/intraday");
+    const d = await r.json();
+
+    updateHeatmap(d.hour_buckets);
+
+    // Exit donut
+    if (exitDonutChart) {
+      const er = d.exit_reasons_today;
+      exitDonutChart.data.datasets[0].data = [
+        er.resolved || 0, er.trail_stop || 0, er.stop_loss || 0,
+        er.signal_reversed || 0, er.other || 0,
+      ];
+      exitDonutChart.update("none");
+    }
+    const countEl = $("donut-count");
+    if (countEl) countEl.textContent = d.today_trade_count ?? "—";
+
+    // OBI cap card
+    const capEl = $("flt-obi-capped");
+    if (capEl) capEl.textContent = d.obi_capped_today ?? 0;
+
+  } catch (e) { console.warn("fetchIntraday:", e); }
+}
+
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const fmt = (n, decimals = 2) => {
   const v = parseFloat(n) || 0;
@@ -295,6 +477,27 @@ const colorClass = n => parseFloat(n) >= 0 ? "pos" : "neg";
 const ts = t => new Date(t * 1000).toLocaleTimeString();
 
 const badge = (text, cls) => `<span class="badge badge-${cls}">${text}</span>`;
+
+function dirArrow(metaJson, momentum) {
+  // 1. Plain direction string from trades.direction column
+  if (metaJson === "UP")   return '<span class="dir-up">&#8679;</span>';
+  if (metaJson === "DOWN") return '<span class="dir-down">&#8681;</span>';
+  // 2. metadata_json.direction (open positions — JSON string)
+  if (metaJson) {
+    try {
+      const m = JSON.parse(metaJson);
+      if (m.direction === "UP")   return '<span class="dir-up">&#8679;</span>';
+      if (m.direction === "DOWN") return '<span class="dir-down">&#8681;</span>';
+    } catch(e) {}
+  }
+  // 3. momentum_at_entry sign (fallback for old trades without direction column)
+  if (momentum != null && momentum !== 0) {
+    return momentum > 0
+      ? '<span class="dir-up">&#8679;</span>'
+      : '<span class="dir-down">&#8681;</span>';
+  }
+  return '<span class="dir-neutral">—</span>';
+}
 
 function stratBadge(name) {
   const colors = {
@@ -341,10 +544,11 @@ function updatePositions(positions) {
   }
   tbody.innerHTML = positions.map(p => {
     const pnl = p.unrealized_pnl || 0;
+    const sideCls = p.side === "BUY" ? "green" : "red";
     return `<tr>
       <td>${badge(p.strategy, stratBadge(p.strategy))}</td>
       <td style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${p.question}">${p.question || p.market_id}</td>
-      <td>${badge(p.side, p.side === "BUY" ? "green" : "red")}</td>
+      <td>${badge(p.side, sideCls)} ${dirArrow(p.metadata_json, null)}</td>
       <td>${fmtPrice(p.size)}</td>
       <td>${fmtPrice(p.entry_price)}</td>
       <td>${fmtPrice(p.current_price)}</td>
@@ -368,6 +572,7 @@ async function fetchAnalytics() {
     const r = await fetch("/api/analytics");
     analyticsData = await r.json();
     applyAnalyticsRange(analyticsData, activeRange);
+    updateRollingWR(analyticsData.equity_curve);
   } catch (e) { console.warn("fetchAnalytics:", e); }
 }
 
@@ -380,15 +585,16 @@ async function fetchOrders() {
       tbody.innerHTML = '<tr><td colspan="7" style="color:var(--muted);text-align:center">No trades yet</td></tr>';
       return;
     }
+    const statusCls = { open: "blue", filled: "green", closed: "green", cancelled: "red", dry_run: "yellow" };
     tbody.innerHTML = orders.slice(0, 30).map(o => {
       const pnl = o.pnl || 0;
-      const statusCls = { open: "blue", filled: "green", closed: "green", cancelled: "red", dry_run: "yellow" };
+      const exitTag = o.exit_reason ? `<span style="color:var(--muted);font-size:10px"> · ${o.exit_reason}</span>` : "";
       return `<tr>
         <td>${ts(o.timestamp)}</td>
         <td>${badge(o.strategy, stratBadge(o.strategy))}</td>
-        <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${o.question || o.market_id}</td>
-        <td>${badge(o.side, o.side === "BUY" ? "green" : "red")}</td>
-        <td>${fmtPrice(o.price)}</td>
+        <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${o.question || o.market_id}${exitTag}</td>
+        <td>${badge(o.side, o.side === "BUY" ? "green" : "red")} ${dirArrow(o.direction || "", o.momentum_at_entry)}</td>
+        <td>${fmtPrice(o.fill_price || o.price)}</td>
         <td>${badge(o.status, statusCls[o.status] || "yellow")}</td>
         <td class="${colorClass(pnl)}">${fmt(pnl)}</td>
       </tr>`;
@@ -403,6 +609,22 @@ async function fetchLogs() {
     $("log-box").textContent = lines.join("\n");
     $("log-box").scrollTop = $("log-box").scrollHeight;
   } catch (e) { console.warn("fetchLogs:", e); }
+}
+
+async function fetchWallet() {
+  try {
+    const r = await fetch("/api/wallet");
+    const d = await r.json();
+    const el = $("wallet-balance");
+    if (!el) return;
+    if (d.balance !== null && d.balance !== undefined) {
+      el.textContent = "$" + d.balance.toFixed(2) + " USDC";
+      el.className = "value " + (d.balance > 0 ? "pos" : "neg");
+    } else {
+      el.textContent = "— USDC";
+      el.className = "value neutral";
+    }
+  } catch (e) { console.warn("fetchWallet:", e); }
 }
 
 // ── Kill / Resume ─────────────────────────────────────────────────────────────
@@ -455,7 +677,7 @@ function connectWS() {
 // ── Strategy status pills ─────────────────────────────────────────────────────
 function renderStrategyPills() {
   const strategies = [
-    { name: "latency_arb", label: "Latency Arb (SOL/XRP)" },
+    { name: "latency_arb", label: "Latency Arb (SOL/XRP/BTC/ETH)" },
   ];
 
   const container = $("strategy-status");
@@ -497,14 +719,28 @@ async function fetchLatencyArbStats() {
     // Filter rejection counters
     const rej = d.filter_rejections || {};
     const setCard = (id, val) => { const el = $(id); if (el) el.textContent = val ?? 0; };
-    setCard("flt-total", d.total_rejected);
-    setCard("flt-ca", rej.ca_not_aligned || 0);
-    setCard("flt-danger", rej.ft_danger_zone || 0);
-    setCard("flt-circuit", rej.circuit_breaker || 0);
-    setCard("flt-delta", rej.delta_not_aligned || 0);
-    setCard("flt-ob", rej.weak_ob || 0);
-    setCard("flt-overnight", (rej.stale_flat_overnight || 0) + (rej.overnight || 0));
-    setCard("flt-stale", rej.cooldown_active || 0);
+    setCard("flt-total",        d.total_rejected);
+    setCard("flt-price-window", rej.price_window || 0);
+    setCard("flt-no-signal",    rej.no_signal_confirmation || 0);
+    setCard("flt-momentum",     rej.weak_momentum || 0);
+    setCard("flt-circuit",      rej.circuit_breaker || 0);
+    setCard("flt-consec",       rej.consec_loss_gate || 0);
+    setCard("flt-ca",           rej.ca_not_aligned || 0);
+    setCard("flt-regime",       rej.regime_gate || 0);
+    setCard("flt-capacity",     rej.capacity_full || 0);
+    setCard("flt-trend",        rej.trend_blocked || 0);
+
+    // Asset status (enabled/disabled)
+    const assetStatus = d.asset_status || {};
+    const setAsset = (id, enabled) => {
+      const el = $(id); if (!el) return;
+      el.textContent = enabled ? "ENABLED" : "disabled";
+      el.className = "value " + (enabled ? "pos" : "neutral");
+    };
+    setAsset("asset-sol", assetStatus.SOL);
+    setAsset("asset-xrp", assetStatus.XRP);
+    setAsset("asset-btc", assetStatus.BTC);
+    setAsset("asset-eth", assetStatus.ETH);
 
     // ML shadow panel
     const ml = d.ml || {};
@@ -533,18 +769,82 @@ async function fetchLatencyArbStats() {
   } catch (e) { console.warn("fetchLatencyArbStats:", e); }
 }
 
+// ── Live Config panel ─────────────────────────────────────────────────────────
+async function fetchLiveConfig() {
+  try {
+    const r = await fetch("/api/config");
+    const d = await r.json();
+    const base = $("lc-base-size");
+    const max  = $("lc-max-size");
+    const cap  = $("lc-daily-cap");
+    if (base && d.LAB_BASE_SIZE_USDC != null) base.value = d.LAB_BASE_SIZE_USDC;
+    if (max  && d.MAX_POSITION_SIZE_USDC != null) max.value  = d.MAX_POSITION_SIZE_USDC;
+    if (cap  && d.DAILY_LOSS_CAP_USDC != null) cap.value  = d.DAILY_LOSS_CAP_USDC;
+  } catch (e) { console.warn("fetchLiveConfig:", e); }
+}
+
+async function applyLiveConfig() {
+  const base = parseFloat($("lc-base-size").value);
+  const max  = parseFloat($("lc-max-size").value);
+  const cap  = parseFloat($("lc-daily-cap").value);
+  const statusEl = $("lc-status");
+
+  const payload = {};
+  if (!isNaN(base) && base > 0) payload.LAB_BASE_SIZE_USDC = base;
+  if (!isNaN(max)  && max  > 0) payload.MAX_POSITION_SIZE_USDC = max;
+  if (!isNaN(cap)  && cap  > 0) payload.DAILY_LOSS_CAP_USDC = cap;
+
+  if (Object.keys(payload).length === 0) {
+    statusEl.textContent = "Nothing to apply";
+    statusEl.className = "lc-status err";
+    return;
+  }
+
+  try {
+    const r = await fetch("/api/config", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const d = await r.json();
+    const applied = Object.keys(d.applied || {});
+    const rejected = Object.keys(d.rejected || {});
+    if (applied.length > 0 && rejected.length === 0) {
+      statusEl.textContent = "✓ Applied";
+      statusEl.className = "lc-status ok";
+    } else if (rejected.length > 0) {
+      statusEl.textContent = `✗ Rejected: ${rejected.join(", ")}`;
+      statusEl.className = "lc-status err";
+    }
+    setTimeout(() => { statusEl.textContent = ""; statusEl.className = "lc-status"; }, 4000);
+  } catch (e) {
+    statusEl.textContent = "✗ Error";
+    statusEl.className = "lc-status err";
+  }
+}
+
+const _lcApplyBtn = $("lc-apply-btn");
+if (_lcApplyBtn) _lcApplyBtn.addEventListener("click", applyLiveConfig);
+
 // ── Boot ──────────────────────────────────────────────────────────────────────
 initAnalyticsCharts();
 renderStrategyPills();
 connectWS();
 pollAll();
 fetchLatencyArbStats();
+fetchIntraday();
+fetchLiveConfig();
+fetchWallet();
 
 // Slower polls for orders/logs (WS handles positions + metrics)
 setInterval(fetchOrders, 10000);
 setInterval(fetchLogs, 15000);
 setInterval(fetchPnL, 30000);
 setInterval(fetchAnalytics, 60000);
+setInterval(fetchIntraday, 30000);
 
 // Latency arb stats (filter counters, ML shadow, regime)
 setInterval(fetchLatencyArbStats, 60000);
+
+// Wallet balance — every 30s
+setInterval(fetchWallet, 30000);

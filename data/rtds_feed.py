@@ -1,7 +1,7 @@
 """Polymarket Real-Time Data Socket — streams Chainlink crypto prices.
 
 Connects to wss://ws-live-data.polymarket.com and subscribes to Chainlink
-price feeds for SOL and XRP. Used as an independent oracle confirmation:
+price feeds for SOL, XRP, BTC, and ETH. Used as an independent oracle confirmation:
 when Chainlink (slow, aggregated) agrees with Binance (fast, single-exchange),
 the price move is broad-based and more likely to persist through the window.
 
@@ -48,6 +48,17 @@ class RTDSFeed:
         if time.time() - d["ts"] > _CHAINLINK_STALE_SECS:
             return None
         return d.get("price")
+
+    def get_chainlink_lag_pct(self, asset: str, exchange_price: float) -> Optional[float]:
+        """
+        Returns (exchange_price - chainlink_price) / chainlink_price.
+        Positive = exchange is ahead of oracle (momentum is leading).
+        None if Chainlink price unavailable or stale.
+        """
+        cl_price = self.get_chainlink_price(asset)
+        if cl_price is None or cl_price <= 0:
+            return None
+        return (exchange_price - cl_price) / cl_price
 
     def get_chainlink_trend(self, asset: str) -> Optional[str]:
         """
@@ -101,24 +112,20 @@ class RTDSFeed:
             ) as ws:
                 logger.info("RTDSFeed: WebSocket connected")
 
-                # Subscribe to Chainlink prices for traded assets
+                # Subscribe to Chainlink prices for all traded assets
                 sub = {
                     "action": "subscribe",
                     "subscriptions": [
                         {
                             "topic": "crypto_prices_chainlink",
                             "type": "*",
-                            "filters": '{"symbol":"sol/usd"}',
-                        },
-                        {
-                            "topic": "crypto_prices_chainlink",
-                            "type": "*",
-                            "filters": '{"symbol":"xrp/usd"}',
-                        },
+                            "filters": f'{{"symbol":"{sym}"}}',
+                        }
+                        for sym in ("sol/usd", "xrp/usd", "btc/usd", "eth/usd")
                     ],
                 }
                 await ws.send_str(json.dumps(sub))
-                logger.info("RTDSFeed: subscribed to Chainlink sol/usd, xrp/usd")
+                logger.info("RTDSFeed: subscribed to Chainlink sol/usd, xrp/usd, btc/usd, eth/usd")
 
                 async for msg in ws:
                     if not self._running:

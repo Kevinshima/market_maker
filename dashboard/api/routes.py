@@ -6,7 +6,10 @@ import re
 import time
 from collections import defaultdict
 from datetime import datetime
-from fastapi import APIRouter
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Body
 from fastapi.responses import JSONResponse
 from sqlalchemy import func
 
@@ -22,12 +25,14 @@ async def get_pnl():
     daily = db.get_daily_pnl()
     cumulative = db.get_cumulative_pnl()
     history = db.get_pnl_history(limit=288)
-    trades = db.get_recent_trades(limit=500)
+    # Use all live closed trades for win rate + count (dry_run filtered in db layer)
+    all_closed = db.get_all_closed_trades_asc()
     open_market_ids = {p["market_id"] for p in db.get_open_positions()}
     closed = [
-        t for t in trades
-        if t["status"] == "closed"
-        or (t["status"] == "filled" and t["market_id"] not in open_market_ids)
+        t for t in all_closed
+        if (t["status"] == "closed"
+            or (t["status"] == "filled" and t["market_id"] not in open_market_ids))
+        and not t.get("dry_run", False)
     ]
     wins = [t for t in closed if float(t["pnl"]) > 0]
     win_rate = len(wins) / len(closed) if closed else 0.0
@@ -118,6 +123,152 @@ async def kill_switch():
 async def resume():
     get_risk_manager().resume()
     return {"status": "ok", "message": "Bot resumed"}
+
+
+# ── Live config (no restart required) ────────────────────────────────────────
+
+# Whitelist of settings that can be patched at runtime.
+# Each entry: key → (type, applies_to_risk_manager_attr_or_None)
+_PATCHABLE: dict[str, tuple[type, str | None]] = {
+    "LAB_BASE_SIZE_USDC":               (float, None),
+    "MAX_POSITION_SIZE_USDC":           (float, "max_position_usdc"),
+    "DAILY_LOSS_CAP_USDC":              (float, "daily_loss_cap"),
+    "MAX_OPEN_ORDERS":                  (int,   "max_open_orders"),
+    "LAB_MAX_CONCURRENT_POSITIONS":     (int,   None),
+    "LAB_MAX_CONCURRENT_POSITIONS_5M":  (int,   None),
+    "LAB_MAX_CONCURRENT_POSITIONS_15M": (int,   None),
+    "LAB_STOP_LOSS_PCT":                (float, None),
+    "LAB_TAKE_PROFIT_PCT":              (float, None),
+    "LAB_TRAIL_NORMAL":                 (float, None),
+    "LAB_TRAIL_HIGH":                   (float, None),
+    "LAB_TRAIL_HOLD":                   (float, None),
+    "LAB_TRAIL_HIGH_THRESHOLD":         (float, None),
+    "LAB_TRAIL_HOLD_THRESHOLD":         (float, None),
+    "LAB_TRAIL_FLOOR_PCT":              (float, None),
+    "DRY_RUN":                          (bool,  None),
+    "SOL_LAB_ENABLED":                  (bool,  None),
+    "XRP_LAB_ENABLED":                  (bool,  None),
+    "BTC_LAB_ENABLED":                  (bool,  None),
+    "ETH_LAB_ENABLED":                  (bool,  None),
+    "SOL_CONFIRMED_BLOCKED":            (bool,  None),
+    "ETH_FT_CVD_DISABLED":              (bool,  None),
+    "SOL_5M_MOMENTUM_MULT":             (float, None),
+    "XRP_5M_MOMENTUM_MULT":             (float, None),
+    "BTC_5M_MOMENTUM_MULT":             (float, None),
+    "ETH_5M_MOMENTUM_MULT":             (float, None),
+    "BTC_FT_MAX_MOMENTUM":              (float, None),
+    "BTC_CONFIRMED_MAX_MOMENTUM":       (float, None),
+    "ETH_FT_MAX_MOMENTUM":              (float, None),
+    "BTC_CONFIRMED_MIN_CVD":            (float, None),
+    "ETH_CONSEC_LOSS_PAUSE":            (int,   None),
+    "BTC_CONSEC_LOSS_PAUSE":            (int,   None),
+    "BTC_MIN_SECS_TREND_CONFIRMED":     (int,   None),
+    "BTC_CONFIRMED_TREND_AGE_BLOCK_MIN":(int,   None),
+    "BTC_CONFIRMED_TREND_AGE_BLOCK_MAX":(int,   None),
+    "VOL_RATIO_ELEVATED":               (float, None),
+    "VOL_RATIO_HIGH":                   (float, None),
+    "VOL_RATIO_CRASH":                  (float, None),
+    "LIQ_CASCADE_BTC_USD":              (float, None),
+    "LIQ_CASCADE_ETH_USD":              (float, None),
+    "LIQ_CASCADE_XRP_USD":              (float, None),
+    "LIQ_CASCADE_SOL_USD":              (float, None),
+    "LIQ_CASCADE_PAUSE_SECS":           (int,   None),
+}
+
+
+def _env_path() -> Path:
+    from config import settings as _s
+    return Path(_s.__file__).parent.parent / ".env"
+
+
+def _write_env(key: str, value: Any) -> None:
+    """Update a single KEY=VALUE line in .env so the change survives restart."""
+    env_file = _env_path()
+    if not env_file.exists():
+        return
+    text = env_file.read_text()
+    str_val = str(value).lower() if isinstance(value, bool) else str(value)
+    pattern = re.compile(rf"^{re.escape(key)}=.*$", re.MULTILINE)
+    if pattern.search(text):
+        text = pattern.sub(f"{key}={str_val}", text)
+    else:
+        text = text.rstrip("\n") + f"\n{key}={str_val}\n"
+    env_file.write_text(text)
+
+
+@router.get("/config")
+async def get_config():
+    """Current values of all live-patchable settings."""
+    from config import settings as _s
+    return {k: getattr(_s, k, None) for k in _PATCHABLE}
+
+
+@router.patch("/config")
+async def patch_config(updates: dict[str, Any] = Body(...)):
+    """
+    Update one or more settings live — no restart required.
+
+    Changes take effect immediately in-memory AND are written back to .env
+    so they persist across restarts.
+
+    Example:
+        PATCH /api/config
+        {"LAB_BASE_SIZE_USDC": 50, "DAILY_LOSS_CAP_USDC": 200}
+    """
+    from config import settings as _s
+    risk = get_risk_manager()
+    applied: dict[str, Any] = {}
+    rejected: dict[str, str] = {}
+
+    for key, raw_val in updates.items():
+        if key not in _PATCHABLE:
+            rejected[key] = "not in patchable whitelist"
+            continue
+
+        expected_type, risk_attr = _PATCHABLE[key]
+        try:
+            if expected_type is bool:
+                # Accept both bool and string ("true"/"false")
+                if isinstance(raw_val, str):
+                    value = raw_val.lower() in ("true", "1", "yes")
+                else:
+                    value = bool(raw_val)
+            else:
+                value = expected_type(raw_val)
+        except (ValueError, TypeError) as exc:
+            rejected[key] = f"type error: {exc}"
+            continue
+
+        # Apply to settings module
+        setattr(_s, key, value)
+
+        # Mirror into risk manager if needed
+        if risk_attr:
+            setattr(risk, risk_attr, value)
+
+        # Persist to .env
+        try:
+            _write_env(key, value)
+        except Exception as exc:
+            # .env write failure is non-fatal — in-memory change still applied
+            rejected[key] = f"applied in-memory but .env write failed: {exc}"
+            applied[key] = value
+            continue
+
+        applied[key] = value
+
+    return {"applied": applied, "rejected": rejected}
+
+
+@router.get("/wallet")
+async def get_wallet_balance():
+    """Live USDC balance from the Polymarket CLOB API."""
+    try:
+        from core.client import get_client
+        balance = get_client().get_balance()
+        return {"balance": round(balance, 2), "currency": "USDC"}
+    except Exception as exc:
+        return {"balance": None, "currency": "USDC", "error": str(exc)}
 
 
 @router.get("/health")
@@ -235,6 +386,67 @@ async def get_analytics():
 
 
 
+@router.get("/analytics/intraday")
+async def get_intraday():
+    """Hour-of-day heatmap, today exit reasons, rolling WR data, OBI cap count."""
+    from datetime import datetime
+    from pathlib import Path
+    from config import settings as _s
+
+    all_trades = db.get_all_closed_trades_asc()
+    trades = [t for t in all_trades if (t.get("strategy") or "") == "latency_arb"]
+
+    # Hour-of-day buckets — ALL TIME so heatmap has enough data
+    hour_buckets = [
+        {"hour": h, "count": 0, "wins": 0, "pnl": 0.0, "avg_pnl": 0.0, "win_rate": 0.0}
+        for h in range(24)
+    ]
+    for t in trades:
+        h = datetime.utcfromtimestamp(t["timestamp"]).hour
+        pnl = float(t.get("pnl") or 0)
+        hour_buckets[h]["count"] += 1
+        hour_buckets[h]["pnl"] = round(hour_buckets[h]["pnl"] + pnl, 4)
+        if pnl > 0:
+            hour_buckets[h]["wins"] += 1
+    for b in hour_buckets:
+        if b["count"] > 0:
+            b["avg_pnl"] = round(b["pnl"] / b["count"], 3)
+            b["win_rate"] = round(b["wins"] / b["count"], 3)
+
+    # Today's cutoff (UTC midnight)
+    now_utc = datetime.utcnow()
+    today_cutoff = int(
+        datetime(now_utc.year, now_utc.month, now_utc.day).timestamp()
+    )
+    today_trades = [t for t in trades if t["timestamp"] >= today_cutoff]
+
+    # Exit reasons today
+    exit_reasons = {"resolved": 0, "trail_stop": 0, "stop_loss": 0, "signal_reversed": 0, "other": 0}
+    for t in today_trades:
+        reason = (t.get("exit_reason") or "other").lower()
+        # Merge signal_reversed_down into signal_reversed
+        if reason == "signal_reversed_down":
+            reason = "signal_reversed"
+        key = reason if reason in exit_reasons else "other"
+        exit_reasons[key] += 1
+
+    # OBI cap count from today's log lines
+    obi_capped_today = 0
+    today_str = now_utc.strftime("%Y-%m-%d")
+    log_path = Path(_s.LOG_FILE)
+    if log_path.exists():
+        for line in log_path.read_text().splitlines():
+            if today_str in line and "OBI_CAPPED" in line:
+                obi_capped_today += 1
+
+    return {
+        "hour_buckets": hour_buckets,
+        "exit_reasons_today": exit_reasons,
+        "obi_capped_today": obi_capped_today,
+        "today_trade_count": len(today_trades),
+    }
+
+
 @router.get("/latency_arb/stats")
 async def get_latency_arb_stats():
     """Filter rejection counts, ML shadow info, and regime for the dashboard."""
@@ -307,6 +519,10 @@ async def get_latency_arb_stats():
         "hours_since_last_trade": hours_since,
         "regime": regime,
         "utc_hour": utc_hour,
+        "asset_status": {
+            "SOL": getattr(_s, "SOL_LAB_ENABLED", False),
+            "XRP": getattr(_s, "XRP_LAB_ENABLED", False),
+            "BTC": getattr(_s, "BTC_LAB_ENABLED", False),
+            "ETH": getattr(_s, "ETH_LAB_ENABLED", False),
+        },
     }
-
-
