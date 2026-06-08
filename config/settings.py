@@ -42,7 +42,7 @@ ANTHROPIC_API_KEY: str = os.getenv("ANTHROPIC_API_KEY", "")
 NEWS_API_KEY: str = os.getenv("NEWS_API_KEY", "")
 
 # ── Dashboard ─────────────────────────────────────────────────────────────────
-DASHBOARD_PORT: int = _int("DASHBOARD_PORT", 8084)
+DASHBOARD_PORT: int = _int("DASHBOARD_PORT", 8088)
 DASHBOARD_HOST: str = os.getenv("DASHBOARD_HOST", "0.0.0.0")
 
 # ── Redis ─────────────────────────────────────────────────────────────────────
@@ -254,3 +254,74 @@ LAB_CIRCUIT_BREAKER_PAUSE_SECS: int = _int("LAB_CIRCUIT_BREAKER_PAUSE_SECS", 900
 LAB_STARTUP_LOCKOUT_SECS: int = _int("LAB_STARTUP_LOCKOUT_SECS", 300)
 LAB_MIN_SECS_TREND_CONFIRMED: int = _int("LAB_MIN_SECS_TREND_CONFIRMED", 900)
 LAB_STALE_FLAT_OVERNIGHT_SECS: int = _int("LAB_STALE_FLAT_OVERNIGHT_SECS", 3600)
+
+# ── Market Maker — 5-minute crypto updown quoting (SOL/XRP/BTC/ETH) ──────────
+MARKET_MAKER_ENABLED: bool = _bool("MARKET_MAKER_ENABLED", False)
+
+MM_SOL_ENABLED: bool = _bool("MM_SOL_ENABLED", True)
+MM_XRP_ENABLED: bool = _bool("MM_XRP_ENABLED", True)
+MM_BTC_ENABLED: bool = _bool("MM_BTC_ENABLED", True)
+MM_ETH_ENABLED: bool = _bool("MM_ETH_ENABLED", True)
+
+# Quote sizing — deliberately small. Each side of each quote locks this much
+# USDC as collateral; keep it well under MAX_POSITION_SIZE_USDC.
+MM_QUOTE_SIZE_USDC: float = _float("MM_QUOTE_SIZE_USDC", 2.0)
+
+# Hard inventory cap per token (USDC notional). Quoting the side that would
+# grow inventory further is suppressed once this is reached.
+MM_MAX_INVENTORY_USDC: float = _float("MM_MAX_INVENTORY_USDC", 8.0)
+# Max price-skew applied to bid/ask as inventory approaches the cap.
+MM_MAX_SKEW: float = _float("MM_MAX_SKEW", 0.03)
+
+# Spread — floor / target / ceiling in price units (1.00 = $1.00 = 100c)
+MM_MIN_SPREAD: float = _float("MM_MIN_SPREAD", 0.04)
+MM_BASE_SPREAD: float = _float("MM_BASE_SPREAD", 0.05)
+MM_MAX_SPREAD: float = _float("MM_MAX_SPREAD", 0.20)
+
+# Quote lifecycle
+MM_QUOTE_REFRESH_SECS: float = _float("MM_QUOTE_REFRESH_SECS", 15.0)
+# Re-quote early (before the refresh interval) once fair value drifts this far
+# from the currently-resting quote's center — keeps us from getting picked off
+# by a fast-moving mid between refresh cycles.
+MM_REQUOTE_DRIFT: float = _float("MM_REQUOTE_DRIFT", 0.015)
+
+# Window-timing gates (5-minute = 300s window).
+# Don't quote in the first N seconds — price discovery is too chaotic right
+# after a new window opens (this mirrors the same problem latency_arb guards
+# against with its trend warmup).
+MM_WARMUP_SECS: float = _float("MM_WARMUP_SECS", 45.0)
+# Pull all quotes entirely once fewer than this many seconds remain —
+# resolution risk: a fill here can never be rebalanced.
+MM_PULL_BEFORE_EXPIRY_SECS: float = _float("MM_PULL_BEFORE_EXPIRY_SECS", 60.0)
+# Start linearly widening the spread once fewer than this many seconds remain.
+MM_WIDEN_BEFORE_EXPIRY_SECS: float = _float("MM_WIDEN_BEFORE_EXPIRY_SECS", 120.0)
+# Spread multiplier reached at the instant MM_PULL_BEFORE_EXPIRY_SECS hits
+# (widening ramps linearly from 1.0x at MM_WIDEN_BEFORE_EXPIRY_SECS up to this
+# value, then quotes are pulled outright).
+MM_EXPIRY_SPREAD_MULT: float = _float("MM_EXPIRY_SPREAD_MULT", 2.5)
+
+# Only quote while the market is genuinely two-sided. Outside this band the
+# crowd has effectively decided the outcome — there is no spread to capture,
+# only one-way adverse-selection risk.
+MM_MID_PRICE_MIN: float = _float("MM_MID_PRICE_MIN", 0.30)
+MM_MID_PRICE_MAX: float = _float("MM_MID_PRICE_MAX", 0.70)
+
+# Oracle-lag quote protection — reuses the same Binance-momentum signal
+# latency_arb uses as an entry trigger, but here it's a PULL guard: when
+# Binance has just moved fast, an informed trader can pick off our resting
+# quotes before Polymarket reprices. Pull quotes immediately, wait, requote
+# at the new fair value — turning the oracle-lag detector from an entry
+# signal into a defensive one.
+MM_PULL_MOMENTUM_THRESHOLD: float = _float("MM_PULL_MOMENTUM_THRESHOLD", 0.0006)
+MM_PULL_COOLDOWN_SECS: float = _float("MM_PULL_COOLDOWN_SECS", 20.0)
+
+# CLOB heartbeat — Polymarket auto-cancels ALL resting orders if it doesn't
+# receive a heartbeat within its window. Required for any strategy that rests
+# GTC orders on the book.
+MM_HEARTBEAT_INTERVAL_SECS: float = _float("MM_HEARTBEAT_INTERVAL_SECS", 4.0)
+
+# Risk
+MM_MAX_CONCURRENT_MARKETS: int = _int("MM_MAX_CONCURRENT_MARKETS", 4)
+MM_DAILY_LOSS_CAP_USDC: float = _float("MM_DAILY_LOSS_CAP_USDC", 10.0)
+MM_CONSEC_LOSS_PAUSE: int = _int("MM_CONSEC_LOSS_PAUSE", 4)
+MM_CONSEC_LOSS_PAUSE_SECS: int = _int("MM_CONSEC_LOSS_PAUSE_SECS", 900)

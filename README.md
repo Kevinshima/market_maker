@@ -1,4 +1,4 @@
-# Polymarket Trading Bot
+# Market Maker Bot
 
 Production-grade automated trading bot for [Polymarket](https://polymarket.com) — the on-chain prediction market on Polygon.
 
@@ -36,7 +36,7 @@ Data ingestion → Signal engine → Risk manager → Execution (py-clob-client)
 
 ```bash
 git clone <repo>
-cd polymarket-bot
+cd market-maker
 python -m venv .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
@@ -106,18 +106,18 @@ docker-compose logs -f bot
 ### As systemd service (VPS)
 
 ```bash
-sudo cp deploy/polymarket-bot.service /etc/systemd/system/
+sudo cp deploy/market-maker.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable polymarket-bot
-sudo systemctl start polymarket-bot
-journalctl -u polymarket-bot -f
+sudo systemctl enable market-maker
+sudo systemctl start market-maker
+journalctl -u market-maker -f
 ```
 
 ---
 
 ## Dashboard
 
-Open [http://localhost:8084](http://localhost:8084) after starting the bot.
+Open [http://localhost:8088](http://localhost:8088) after starting the bot.
 
 Features:
 - Live PnL chart (updates every 2s via WebSocket)
@@ -185,6 +185,6 @@ Fetches 30 days of resolved market data and simulates market-making PnL.
 ## Security Notes
 
 - Never commit `.env` or private keys
-- Run on a VPS with firewall — expose port 8084 only to your IP
-- Consider SSH tunnel: `ssh -L 8084:localhost:8084 user@vps`
+- Run on a VPS with firewall — expose port 8088 only to your IP
+- Consider SSH tunnel: `ssh -L 8088:localhost:8088 user@vps`
 - The bot signs orders with your private key — keep it secure

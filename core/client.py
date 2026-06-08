@@ -193,6 +193,18 @@ class PolymarketClient:
         ]
         return self.client.post_orders(signed_orders)
 
+    def post_heartbeat(self, heartbeat_id: str = "") -> dict:
+        """Keep resting GTC orders alive — Polymarket auto-cancels all open
+        orders for an API key that goes quiet for too long."""
+        if settings.DRY_RUN:
+            return {"status": "dry_run"}
+        try:
+            self._order_rl.acquire()
+            return self.client.post_heartbeat(heartbeat_id)
+        except Exception as exc:
+            logger.debug(f"post_heartbeat failed: {exc}")
+            return {}
+
     def cancel_order(self, order_id: str) -> dict:
         if settings.DRY_RUN:
             logger.info(f"DRY RUN — would cancel {order_id}")

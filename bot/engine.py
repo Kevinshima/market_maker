@@ -66,6 +66,10 @@ def _build_strategies() -> list:
         from strategies.latency_arb import LatencyArb
         strategies.append(LatencyArb())
 
+    if settings.MARKET_MAKER_ENABLED:
+        from strategies.market_maker import MarketMaker
+        strategies.append(MarketMaker())
+
     return strategies
 
 

@@ -8,7 +8,7 @@ from pathlib import Path
 VPS_IP = "77.42.83.164"
 VPS_USER = "root"
 VPS_PASS = "Polybot2026!"
-REMOTE_DIR = "/root/polybot"
+REMOTE_DIR = "/root/market-maker"
 LOCAL_DIR = Path(__file__).parent
 
 EXCLUDE = {
@@ -138,7 +138,7 @@ def main():
     print(out)
 
     print("\n=== DONE ===")
-    print(f"Dashboard: http://{VPS_IP}:8084")
+    print(f"Dashboard: http://{VPS_IP}:8088")
     print(f"Live logs:  ssh root@{VPS_IP}  then:  docker compose -C {REMOTE_DIR} logs -f bot")
     client.close()
 

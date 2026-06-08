@@ -19,7 +19,7 @@ services:
     environment:
       - REDIS_URL=redis://redis:6379
     ports:
-      - "${DASHBOARD_PORT:-8084}:8084"
+      - "${DASHBOARD_PORT:-8088}:8088"
     volumes:
       - bot-data:/app/storage
       - bot-logs:/app/logs
@@ -27,7 +27,7 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8084/api/pnl', timeout=4)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8088/api/pnl', timeout=4)"]
       interval: 30s
       timeout: 6s
       start_period: 30s

@@ -15,7 +15,7 @@ The saved model is a dict:
     }
 
 Nightly retrain cron:
-    0 4 * * * cd /root/polymarket-bot && /root/polymarket-bot/.venv/bin/python3 scripts/train_ml_model.py --save >> /root/polymarket-bot/logs/ml_train.log 2>&1
+    0 4 * * * cd /root/market-maker && /root/market-maker/.venv/bin/python3 scripts/train_ml_model.py --save >> /root/market-maker/logs/ml_train.log 2>&1
 """
 from __future__ import annotations
 

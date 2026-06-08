@@ -1,13 +1,13 @@
 #!/bin/bash
 # Watchdog: monitors bot health and delegates restarts to systemd.
-# systemd (polymarket-bot.service) is the authoritative process manager —
+# systemd (market-maker.service) is the authoritative process manager —
 # this script only acts when the process is fully dead AND systemd didn't catch it.
 #
 # Usage:
 #   nohup ./watchdog.sh >> logs/watchdog.log 2>&1 &
 
 HEALTH_URL="http://localhost:8082/api/health"
-BOT_DIR="/home/kevi/polymarket-bot"
+BOT_DIR="/home/kevi/market-maker"
 WATCHDOG_LOG="$BOT_DIR/logs/watchdog.log"
 CHECK_INTERVAL=60  # seconds between checks
 
@@ -32,7 +32,7 @@ while true; do
             log "Bot process is running but dashboard is down — not restarting"
         else
             log "Bot process not found — restarting via systemd"
-            sudo systemctl restart polymarket-bot
+            sudo systemctl restart market-maker
             log "systemctl restart issued"
         fi
         continue
@@ -48,7 +48,7 @@ while true; do
 
     if [ "$healthy" = "false" ]; then
         log "Bot frozen — last activity ${age}s ago — restarting via systemd"
-        sudo systemctl restart polymarket-bot
+        sudo systemctl restart market-maker
         log "systemctl restart issued"
     else
         : # healthy — no action needed

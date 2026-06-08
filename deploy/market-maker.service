@@ -1,0 +1,22 @@
+[Unit]
+Description=Market Maker Bot
+After=network.target
+
+[Service]
+Type=simple
+User=kevi
+WorkingDirectory=/home/kevi/market-maker
+Environment=PYTHONPATH=/home/kevi/market-maker
+ExecStart=/home/kevi/market-maker/.venv/bin/python main.py --profile latency
+Restart=on-failure
+RestartSec=10
+# Kill entire process group on stop/restart — prevents orphaned child processes
+# that caused two instances to run simultaneously
+KillMode=control-group
+TimeoutStopSec=15
+StandardOutput=append:/home/kevi/market-maker/logs/bot.log
+StandardError=append:/home/kevi/market-maker/logs/bot.log
+SyslogIdentifier=market-maker
+
+[Install]
+WantedBy=multi-user.target

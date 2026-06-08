@@ -31,8 +31,8 @@ ENV PYTHONPATH=/app
 ENV PATH=/home/botuser/.local/bin:$PATH
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD curl -f http://localhost:${DASHBOARD_PORT:-8084}/api/pnl || exit 1
+  CMD curl -f http://localhost:${DASHBOARD_PORT:-8088}/api/pnl || exit 1
 
-EXPOSE 8084
+EXPOSE 8088
 
 CMD ["python", "-m", "bot.engine"]
